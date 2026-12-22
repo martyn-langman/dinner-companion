@@ -21,6 +21,7 @@ header{background:var(--rim);color:#fff;padding:calc(env(safe-area-inset-top) + 
 .bar button{min-height:44px;min-width:44px;font-weight:600;color:#fff;display:inline-flex;align-items:center;gap:6px}
 .bar svg,.ic{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 header h1{font-size:33px;line-height:1.08;font-weight:800;letter-spacing:-.02em;margin-top:6px;text-wrap:balance}
+.brand{display:flex;align-items:center;gap:12px}.brand svg{width:42px;height:42px;flex:none}
 header .sub{color:#c9d5f3;margin-top:6px}
 .serve{display:grid;grid-template-columns:1fr 1.45fr .8fr;gap:10px;margin-top:16px}
 .serve label{display:block;min-width:0;font-size:15px;color:#c9d5f3}
@@ -33,6 +34,7 @@ header .sub{color:#c9d5f3;margin-top:6px}
 .box input.ov{position:absolute;inset:0;width:100%;height:100%;min-width:0;margin:0;padding:0;border:0;opacity:0;font-size:16px;cursor:pointer;-webkit-appearance:none;appearance:none}
 .ov::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
 .f .box{background:#fff;color:var(--ink);border:2px solid #9fadc4}
+main.in{max-width:796px}
 main{padding:18px 18px calc(env(safe-area-inset-bottom) + 110px)}
 .tray{background:var(--enamel);border:2.5px solid var(--rim);border-radius:18px;overflow:hidden}
 .tray+.tray,.gap{margin-top:16px}
@@ -331,7 +333,7 @@ function render(){stale=false;const f=document.activeElement&&document.activeEle
  $('#app').innerHTML=h;if(f&&$('#'+CSS.escape(f)))$('#'+CSS.escape(f)).focus({preventScroll:true});
  if($('.gw')&&gx!=null)$('.gw').scrollLeft=gx;tick()}
 function vHome(){const L=[...S.meals].sort((a,b)=>{const n=ymd(new Date()),k=m=>m.date>=n?m.date:'9999';return k(a)<k(b)?-1:k(a)>k(b)?1:0});
- return`<header><div class="in"><div class="bar"><span></span><button data-a="go" data-h="/kitchen">${ic('cog')}Kitchen</button></div><h1>Dinner Companion</h1></div></header>
+ return`<header><div class="in"><div class="bar"><span></span><button data-a="go" data-h="/kitchen">${ic('cog')}Kitchen</button></div><h1 class="brand"><svg viewBox="80 80 352 352" aria-hidden="true"><circle cx="256" cy="256" r="175" fill="#fff"/><path d="M256 256V92A164 164 0 0 1 398 338Z" fill="#d63a1f"/><path d="M256 256L398 338A164 164 0 0 1 174 398Z" fill="#f2b71f"/><circle cx="256" cy="256" r="164" fill="none" stroke="#fff" stroke-width="22"/><path d="M256 256V142M256 256l66 38" stroke="#14296b" stroke-width="24" stroke-linecap="round"/><circle cx="256" cy="256" r="20" fill="#14296b"/></svg>Dinner Companion</h1></div></header>
  <main class="in">${L.map(m=>{const T=timed(m),mn=Math.min(0,...T.map(x=>x.s));return`<div class="tray"><button class="meal" data-a="go" data-h="/m/${m.id}/dishes"><span class="top"><b>${esc(m.name)}</b><span class="num">${m.serve}</span></span>
  <span class="mut">${m.date?nice(m.date)+', ':''}${m.dishes.length} dish${m.dishes.length===1?'':'es'} for ${m.guests}${T.length?`, first job ${clock(m,mn)}`:''}</span>${T.length?strip([...T].sort((a,b)=>a.s-b.s).filter(x=>x.k!=='rest')):''}</button></div>`}).join('')||'<div class="tray"><div class="row">No meals yet. Add one and work back from when you want to eat.</div></div>'}
  <div class="gap"><button class="btn w" data-a="newMeal">New meal</button></div></main>`}
