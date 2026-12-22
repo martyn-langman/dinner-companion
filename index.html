@@ -272,7 +272,8 @@ function normStep(x,fresh){const k=KINDS[x&&x.k]?x.k:'hands',o={id:!fresh&&/^\w+
 function normDish(d,fresh){return{id:!fresh&&/^\w+$/.test(d.id||'')?d.id:uid(),n:String(d.n||'Dish').slice(0,120),ready:Math.round(num(d.ready,-1440,1440,0)),notes:String(d.notes||'').slice(0,5000),
  ahead:(Array.isArray(d.ahead)?d.ahead:[]).map(a=>typeof a==='string'?{id:uid(),n:a,d:false}:{id:!fresh&&/^\w+$/.test(a.id||'')?a.id:uid(),n:String(a.n||'').slice(0,200),d:!fresh&&!!a.d}),
  steps:(Array.isArray(d.steps)?d.steps:[]).map(x=>normStep(x,fresh))}}
-function normMeal(m,fresh){return{id:!fresh&&/^\w+$/.test(m.id||'')?m.id:uid(),name:String(m.name||'Meal').slice(0,120),serve:/^([01]\d|2[0-3]):[0-5]\d$/.test(m.serve)?m.serve:'18:00',date:/^\d{4}-\d\d-\d\d$/.test(m.date)?m.date:'',guests:Math.round(num(m.guests,1,200,4)),dishes:(Array.isArray(m.dishes)?m.dishes:[]).map(d=>normDish(d,fresh))}}
+function normMeal(m,fresh){return{id:!fresh&&/^\w+$/.test(m.id||'')?m.id:uid(),name:String(m.name||'Meal').slice(0,120),serve:/^([01]\d|2[0-3]):[0-5]\d$/.test(m.serve)?m.serve:'18:00',date:/^\d{4}-\d\d-\d\d$/.test(m.date)?m.date:'',guests:Math.round(num(m.guests,1,200,4)),dishes:(Array.isArray(m.dishes)?m.dishes:[]).map(d=>normDish(d,fresh)),u:fresh?0:Math.max(0,+m.u||0)}}
+const bare=m=>JSON.stringify({...m,u:undefined});
 function fromStarter(i){const m=normMeal(STARTERS[i],true);if(S&&S.set.ovens<2)m.dishes.forEach(d=>d.steps.forEach(s=>{if(s.k==='oven2')s.k='oven'}));if(STARTERS[i].xmas){const n=new Date(),y=n.getMonth()===11&&n.getDate()>25?n.getFullYear()+1:n.getFullYear();m.date=`${y}-12-25`}return m}
 // ---------- storage ----------
 let S;
@@ -281,14 +282,26 @@ if(!S||!Array.isArray(S.meals))S={meals:[fromStarter(0)],set:{...DEF},live:null,
 let moved=false;
 if(S.set&&!('shelves1'in S.set)){// first version knew one kind of oven: carry settings over and use the top oven for the small trays
  S.set.unit1=S.set.unit||'fan';delete S.set.unit;delete S.set.shelves;delete S.set.ovens;
- const was=S.meals.length===1&&JSON.stringify(S.meals[0])===S.seed;
+ const was=S.meals.length===1&&bare(S.meals[0])===S.seed;
  if(!S.live)for(const m of S.meals)for(const d of m.dishes||[])for(const s of d.steps||[])if(s.k==='oven'&&s.t===200&&s.sp===.5&&s.m===30&&['Roast the pigs in blankets','Bake'].includes(s.n)){s.k='oven2';moved=true}
- if(was)S.seed=JSON.stringify(S.meals[0])}
-S.set={...DEF,...S.set};nameOvens(S.set);S.meals=S.meals.map(m=>normMeal(m));if(S.live===null&&!S.seed)S.seed=JSON.stringify(S.meals[0]||0);
+ if(was)S.seed=bare(S.meals[0])}
+S.set={...DEF,...S.set};nameOvens(S.set);S.meals=S.meals.map(m=>normMeal(m));if(!S.live&&!S.seed)S.seed=bare(S.meals[0]||{});
 let warned=false;
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){if(!warned){warned=true;toast('This browser is not letting the app save. Changes will be lost when you close it.')}}}
-save();
-const meal=id=>S.meals.find(m=>m.id===id);
+// u / su / lu record when each meal, the kitchen and the live cook last changed, so two devices can be merged
+function meal(id){return S.meals.find(m=>m.id===id)}
+let snap;const liveKey=()=>S.live?JSON.stringify({...S.live,al:0}):'';
+const setKey=()=>JSON.stringify({...S.set,sound:0});
+function remember(){snap={m:{},set:setKey(),live:liveKey()};S.meals.forEach(m=>snap.m[m.id]=bare(m))}
+function stamp(){const now=Date.now();let ch=false;
+ for(const m of S.meals)if(snap.m[m.id]!==bare(m)){m.u=Math.max(now,m.u+1);delete S.del[m.id];ch=true}
+ for(const id in snap.m)if(!meal(id)){S.del[id]=now;ch=true}
+ if(snap.set!==setKey()){S.su=now;ch=true}if(snap.live!==liveKey()){S.lu=now;ch=true}
+ if(ch){remember();queueSync()}}
+{const first=!S.del;S.del=S.del||{};S.su=S.su||0;S.lu=S.lu||0;
+ if(first){S.meals.forEach(m=>{if(bare(m)!==S.seed)m.u=1});if(Object.keys(DEF).some(k=>k!=='sound'&&S.set[k]!==DEF[k]))S.su=1;if(S.live)S.lu=1}
+ for(const id in S.del)if(Date.now()-S.del[id]>2e10)delete S.del[id];remember()}
+function save(){stamp();store()}
+function store(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){if(!warned){warned=true;toast('This browser is not letting the app save. Changes will be lost when you close it.')}}}
 // ---------- time ----------
 const base=m=>+m.serve.slice(0,2)*60+ +m.serve.slice(3);
 function clock(m,t){let v=base(m)+Math.round(t);v=((v%1440)+1440)%1440;return pad(Math.floor(v/60))+':'+pad(v%60)}
@@ -379,7 +392,54 @@ function vKitchen(){const o=S.set,c=(f,l,vs)=>`<div class="f">${l}<div class="ch
  ${two?ov(2,'oven2'):''}${ov(1,'oven')}${two?'<p class="mut" style="margin:10px 2px 0">Move a step from one oven to the other and its temperature is converted for you.</p>':''}
  <h2>Grill and preheating</h2><div class="tray" style="padding:16px">${c('grillIn','Where is the grill?',two?[['oven2','In the '+KINDS.oven2.toLowerCase()],['oven','In the '+KINDS.oven.toLowerCase()],['no','Separate']]:[['oven','In the oven'],['no','Separate']])}${c('preheat','Remind me to preheat',[[0,'Off'],[10,'10 min before'],[15,'15 min before'],[20,'20 min before']])}</div>
  <h2>Alarm</h2><div class="tray" style="padding:16px">${c('sound','Sound in cook mode',[[true,'On'],[false,'Off']])}<div class="acts"><button class="btn alt sm" data-a="test">Test the alarm</button></div></div>
- <h2>Backup</h2><div class="tray" style="padding:16px"><p>Your meals are saved on this device only. Save a backup to move them to another phone, or in case this one is lost.</p><div class="btns"><button class="btn" data-a="backup">Save a backup</button><button class="btn alt" data-a="import">Open a backup or shared meal</button></div></div></main>`}
+ ${vSync()}<h2>Backup</h2><div class="tray" style="padding:16px"><p>Save a backup in case you lose this device, or to move meals by hand. Opening a newer backup updates the meals you already have.</p><div class="btns"><button class="btn" data-a="backup">Save a backup</button><button class="btn alt" data-a="import">Open a backup or shared meal</button></div></div></main>`}
+// ---------- sync between devices, through a secret gist in the person's own GitHub account ----------
+// The key lives in its own storage slot so it is never written into a backup or a shared meal.
+const SKEY='dinnerplanner.sync',GF='dinner-companion.json',API='https://api.github.com';
+let Y={};try{Y=JSON.parse(localStorage.getItem(SKEY))||{}}catch(e){}
+const saveY=()=>{try{localStorage.setItem(SKEY,JSON.stringify(Y))}catch(e){}};
+let busy=false,again=false,yT,yState='',yAt=0;
+function pack(){const set={};for(const k in DEF)if(k!=='sound')set[k]=S.set[k];
+ const L=S.live;return{app:'dinner-planner',v:2,meals:S.meals,del:S.del,set,su:S.su,live:L?{mid:L.mid,ts:L.ts,shift:L.shift,done:L.done}:null,lu:S.lu}}
+const sig=d=>JSON.stringify([(d.meals||[]).map(m=>[m.id,m.u||0]).sort(),Object.entries(d.del||{}).sort(),d.su||0,d.lu||0]);
+function normLive(L){if(!L||typeof L!=='object'||!isFinite(L.ts)||!isFinite(L.shift))return null;const done={};for(const k in L.done||{})if(isFinite(L.done[k].sh))done[k]={at:+L.done[k].at||0,sh:+L.done[k].sh};return{mid:String(L.mid),ts:+L.ts,shift:+L.shift,done,al:{}}}
+// newest version of each meal wins; deletions carry a time so they travel too
+function merge(r){let ch=false;
+ for(const id in r.del||{})if(+r.del[id]>(S.del[id]||0)){S.del[id]=+r.del[id];ch=true}
+ for(const x of r.meals||[]){const c=normMeal(x),o=meal(c.id);if(!o){if((S.del[c.id]||0)<c.u||(!S.del[c.id])){S.meals.push(c);ch=true}}else if(c.u>o.u){Object.assign(o,c);ch=true}}
+ const n=S.meals.length;S.meals=S.meals.filter(m=>!(S.del[m.id]>=m.u));
+ // each new install starts with its own untouched example meal: keep only one, and prefer an edited one
+ S.meals=S.meals.filter(m=>m.u||!S.meals.some(o=>o!==m&&o.name===m.name&&(o.u||o.id<m.id)));
+ if(S.meals.length!==n)ch=true;
+ if((r.su||0)>S.su&&r.set){for(const k in DEF)if(k!=='sound'&&typeof r.set[k]===typeof DEF[k])S.set[k]=r.set[k];S.su=r.su;nameOvens(S.set);ch=true}
+ if((r.lu||0)>S.lu){const L=normLive(r.live);if(L&&S.live&&S.live.mid===L.mid&&S.live.ts===L.ts)L.al=S.live.al;S.live=L;S.lu=r.lu;ch=true}
+ if(S.live&&!meal(S.live.mid))S.live=null;
+ if(ch){remember();store()}return ch}
+async function gh(path,opt={}){const r=await fetch(API+path,{...opt,cache:'no-store',headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+Y.key,...(opt.body?{'Content-Type':'application/json'}:{})}});
+ if(!r.ok){const e=new Error('gh');e.code=r.status;throw e}return r.json()}
+async function findGist(){for(let p=1;p<=10;p++){const L=await gh(`/gists?per_page=100&page=${p}`),g=L.filter(g=>g.files&&g.files[GF]).sort((a,b)=>a.created_at<b.created_at?-1:1)[0];if(g)return g.id;if(L.length<100)return''}return''}
+const bodyOf=()=>({files:{[GF]:{content:JSON.stringify(pack())}}});
+async function sync(){if(!Y.key)return false;if(busy){again=true;return false}busy=true;clearTimeout(yT);let ok=false;
+ try{if(!Y.id){Y.id=await findGist();if(!Y.id)Y.id=(await gh('/gists',{method:'POST',body:JSON.stringify({description:'Dinner Companion meals (used by the app to sync your devices)',public:false,...bodyOf()})})).id;saveY()}
+  const g=await gh('/gists/'+Y.id),f=g.files[GF];let r={};
+  if(f){let t=f.content;if(f.truncated)t=await(await fetch(f.raw_url,{cache:'no-store'})).text();try{r=JSON.parse(t)}catch(e){r={}}}
+  const ch=merge(r);
+  if(sig(pack())!==sig(r))await gh('/gists/'+Y.id,{method:'PATCH',body:JSON.stringify(bodyOf())});
+  ok=true;yState='';yAt=Date.now();
+  if(ch){ui.sig=null;stale=true;soon();if(S.live)awake()}
+ }catch(e){if(e.code===404&&Y.id){Y.id='';saveY();again=true;yState='wait'}else yState=e.code===401?'key':e.code===403||e.code===404?'perm':'wait'}
+ busy=false;showSync();if(again){again=false;yT=setTimeout(sync,1500)}return ok}
+function queueSync(){if(!Y.key)return;clearTimeout(yT);yT=setTimeout(sync,1500)}
+const syncText=()=>yState==='key'?'GitHub no longer accepts this key. Turn syncing off, then set it up again with a new key.':yState==='perm'?'GitHub refused. The key needs the "gist" permission, so make a new one with that ticked.':yState==='wait'?'Can’t reach GitHub just now. Changes are safe here and will sync when you’re back online.':yAt?`Up to date at ${hm(yAt)}.`:'Checking…';
+function showSync(){const e=$('#ys');if(e)e.textContent=syncText()}
+const vSync=()=>`<h2>Use on more than one device</h2><div class="tray" style="padding:16px">${Y.key?`<p><b>Syncing is on.</b> <span id="ys" role="status">${syncText()}</span></p><div class="btns"><button class="btn alt" data-a="ySync">Sync now</button><button class="btn alt" data-a="yCopy">Copy the key for another device</button><button class="btn bad" data-a="yOff">Turn off on this device</button></div>`
+ :`<p>Keep your meals, kitchen settings and any meal you’re cooking the same on your phone and tablet. It uses your free GitHub account.</p><p class="mut" style="margin-top:8px">Only devices with your key can sync with you. Anyone else using this app has their own separate meals.</p><div class="btns"><button class="btn" data-a="ySetup">Set up syncing</button></div>`}</div>`;
+const syncActs={
+ ySetup(){sheet(`<h2>Set up syncing</h2><p><b>First device:</b> open GitHub, choose how long the key should last, scroll down and tap Generate token. Copy it and paste it here.</p><div class="btns"><a class="btn alt" style="text-decoration:none" href="https://github.com/settings/tokens/new?scopes=gist&description=Dinner%20Companion" target="_blank" rel="noopener">Make a key on GitHub</a></div><p class="gap"><b>Next device:</b> paste the same key. You don’t need a new one.</p><p class="gap">Keep the key to yourself, like a password. Anyone who has it can see and change your meals.</p><form id="yf"><label class="f gap">Key<input id="yk" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…" required></label><p id="ye" class="late" role="alert"></p><div class="btns"><button class="btn">Turn on syncing</button><button type="button" class="btn alt" data-a="close">Cancel</button></div></form>`);
+  $('#yf').onsubmit=async e=>{e.preventDefault();const b=e.submitter||$('#yf .btn');if(b.disabled)return;Y={key:$('#yk').value.trim()};b.disabled=true;b.textContent='Connecting…';const ok=await sync();if(ok){saveY();dlg.close();render();toast('Syncing is on')}else{const st=yState;Y={};again=false;clearTimeout(yT);saveY();yState='';const y=$('#ye');if(y)y.textContent=st==='key'?'GitHub didn’t recognise that key. Copy the whole thing and try again.':st==='perm'?'That key doesn’t have the "gist" permission. Make a new one with that ticked.':'Couldn’t reach GitHub. Check your connection and try again.';b.disabled=false;b.textContent='Turn on syncing'}}},
+ async ySync(){yAt=0;yState='';showSync();await sync()},
+ async yCopy(){try{await navigator.clipboard.writeText(Y.key);toast('Key copied. On the other device, open Kitchen, set up syncing and paste it.')}catch(e){toast('Copying was blocked on this device.')}},
+ yOff(){Y={};saveY();clearTimeout(yT);yState='';yAt=0;render();toast('Syncing is off here. Your meals are still on this device.')}};
 // ---------- cook mode ----------
 function liveEvents(m){const L=S.live,ev=events(m,S.set),by={};ev.forEach(e=>by[e.id]=e);
  const eff=x=>{const d=L.done[x.st.id+':s'];if(d)return d.sh;return x.prev&&isHeat(x.prev.k)?eff(x.prev):L.shift};
@@ -416,7 +476,7 @@ document.addEventListener('pointerdown',()=>{if(S.live&&S.set.sound)unlock();if(
 function alarm(force){if(!S.set.sound&&!force)return;unlock();if(navigator.vibrate)navigator.vibrate([300,120,300,120,300]);if(!ac)return;const t=ac.currentTime+.05;
  for(let r=0;r<3;r++)[880,1175,1568].forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),a=t+r*.75+i*.16;o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(0,a);g.gain.linearRampToValueAtTime(.55,a+.015);g.gain.exponentialRampToValueAtTime(.001,a+.3);o.connect(g).connect(ac.destination);o.start(a);o.stop(a+.32)})}
 let wl;async function awake(){if(!S.live||(wl&&!wl.released)||!navigator.wakeLock)return;try{wl=await navigator.wakeLock.request('screen')}catch(e){}}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){awake();if(S.live)render()}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){awake();if(S.live)render();sync()}else if(yT)sync()});
 function begin(m,ts,tickPast){S.live={mid:m.id,ts,shift:0,done:{},al:{}};if(tickPast)for(const e of events(m,S.set))if(ts+e.t*60000<Date.now()-30000)S.live.done[e.id]={at:Date.now(),sh:0};save();unlock();awake();dlg.close();render();scrollTo(0,0)}
 function mark(id,sh,msg){S.live.done[id]={at:Date.now(),sh};save();render();toast(msg,'Undo',()=>{if(S.live){delete S.live.done[id];save();render()}})}
 function shift(n){S.live.shift+=n;S.live.al={};save();render()}
@@ -426,10 +486,10 @@ async function out(name,obj){const f=new File([JSON.stringify(obj,null,1)],name,
  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000);toast('Saved '+name)}
 function planText(m){return`${m.name}\n${m.date?nice(m.date)+', ':''}serve at ${m.serve}\n`+(m.dishes.some(d=>d.ahead.length)?'\nThe day before\n'+m.dishes.flatMap(d=>d.ahead.map(a=>`- ${a.n} (${d.n})`)).join('\n')+'\n':'')+'\nOn the day\n'+events(m,S.set).map(e=>`${clock(m,e.t)}  ${evTitle(e)}${e.dish&&!e.end?` (${evSub(e)})`:''}`).join('\n')}
 $('#file').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const j=JSON.parse(await f.text());if(j.app!=='dinner-planner'||!Array.isArray(j.meals))throw 0;let n=0,sk=0;
- if(j.meals.length&&S.meals.length===1&&!S.live&&JSON.stringify(S.meals[0])===S.seed)S.meals=[];
- for(const r of j.meals){const c=normMeal(r),o=meal(c.id);if(o&&JSON.stringify(o)===JSON.stringify(c)){sk++;continue}S.meals.push(o?{...normMeal(r,true),name:c.name+' (imported)'}:c);n++}
+ if(j.meals.length&&S.meals.length===1&&!S.live&&bare(S.meals[0])===S.seed)S.meals=[];
+ for(const r of j.meals){const c=normMeal(r),o=meal(c.id);if(o&&bare(o)===bare(c)){sk++;continue}if(o&&c.u>o.u){Object.assign(o,c);n++;continue}S.meals.push(o?{...normMeal(r,true),name:c.name+' (imported)'}:c);n++}
  if(j.set&&!Object.keys(S.set).some(k=>S.set[k]!==DEF[k]))for(const k in DEF)if(typeof j.set[k]===typeof DEF[k])S.set[k]=j.set[k];nameOvens(S.set);
- save();go('/');render();toast(n?`Added ${n} meal${n>1?'s':''}`:sk?'You already have everything in that file':'That file has no meals in it')}catch(x){toast('That file is not a Dinner Companion backup. Choose one ending in .json that this app saved.')}});
+ save();go('/');render();toast(n?`Added or updated ${n} meal${n>1?'s':''}`:sk?'You already have everything in that file':'That file has no meals in it')}catch(x){toast('That file is not a Dinner Companion backup. Choose one ending in .json that this app saved.')}});
 // ---------- dish picker ----------
 function picker(m,q=''){const seen=new Set(m.dishes.map(d=>d.n.toLowerCase())),L=[];const add=(d,src,ref)=>{const k=d.n.toLowerCase();if(seen.has(k))return;seen.add(k);L.push({d,src,ref})};
  S.meals.filter(x=>x!==m).forEach(x=>x.dishes.forEach(d=>add(d,x.name,x.id+'|'+d.id)));STARTERS.forEach((x,i)=>x.dishes.forEach((d,j)=>add(d,'Starter dish','*'+i+'|'+j)));
@@ -513,7 +573,9 @@ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('#a
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&A[b.dataset.a]&&!b.disabled)A[b.dataset.a](b)});
 dlg.addEventListener('close',()=>render());
 let lastR='';addEventListener('hashchange',()=>{const r=location.hash;if(r!==lastR){lastR=r;render();scrollTo(0,0)}});
-render();if(S.live)awake();if(moved)toast('Pigs in blankets and stuffing now use the top oven');
+store();Object.assign(A,syncActs);render();sync();addEventListener('online',()=>sync());
+let lastY=Date.now();setInterval(()=>{if(document.visibilityState==='visible'&&Date.now()-lastY>(S.live?12000:40000)){lastY=Date.now();sync()}},4000);
+if(S.live)awake();if(moved)toast('Pigs in blankets and stuffing now use the top oven');
 if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 
